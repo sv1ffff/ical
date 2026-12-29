@@ -1,0 +1,370 @@
+namespace ical
+
+/// A calendar date, without a time of day.
+@derive(Copy, Eq, Show)
+pub struct Date {
+    pub year: u64,
+    pub month: u64,
+    pub day: u64,
+}
+
+/// A date and a time, in UTC.
+@derive(Copy, Eq, Show)
+pub struct DateTime {
+    pub year: u64,
+    pub month: u64,
+    pub day: u64,
+    pub hour: u64,
+    pub minute: u64,
+    pub second: u64,
+}
+
+pub fn Date.new(year: u64, month: u64, day: u64) -> Date {
+    Date { year, month, day }
+}
+
+pub fn DateTime.new(year: u64, month: u64, day: u64, hour: u64, minute: u64, second: u64) -> DateTime {
+    DateTime { year, month, day, hour, minute, second }
+}
+
+pub fn DateTime.midnight(year: u64, month: u64, day: u64) -> DateTime {
+    DateTime { year, month, day, hour: 0, minute: 0, second: 0 }
+}
+
+fn pad2(n: u64) -> str {
+    if n < 10 { "0${std.text.show(n)}" } else { std.text.show(n) }
+}
+
+fn pad4(n: u64) -> str {
+    if n < 10 {
+        "000${std.text.show(n)}"
+    } else if n < 100 {
+        "00${std.text.show(n)}"
+    } else if n < 1000 {
+        "0${std.text.show(n)}"
+    } else {
+        std.text.show(n)
+    }
+}
+
+/// The value of a DATE property, as in 20260115.
+pub fn Date.value(d: Date) -> str {
+    "${pad4(d.year)}${pad2(d.month)}${pad2(d.day)}"
+}
+
+/// The value of a DATE-TIME property in UTC, as in 20260115T090000Z.
+pub fn DateTime.value(d: DateTime) -> str {
+    "${pad4(d.year)}${pad2(d.month)}${pad2(d.day)}T${pad2(d.hour)}${pad2(d.minute)}${pad2(d.second)}Z"
+}
+
+/// How often something repeats.
+@derive(Copy, Eq, Show)
+pub enum Freq {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+pub fn Freq.code(f: Freq) -> str {
+    match f {
+        Freq.Daily => "DAILY",
+        Freq.Weekly => "WEEKLY",
+        Freq.Monthly => "MONTHLY",
+        Freq.Yearly => "YEARLY",
+    }
+}
+
+/// A repeat rule, as an RRULE value.
+@derive(Eq, Show)
+pub struct Repeat {
+    priv freq: Freq,
+    priv interval: u64,
+    priv count: u64,
+    priv until: Option<DateTime>,
+}
+
+pub fn Repeat.every(freq: Freq) -> Repeat {
+    Repeat { freq, interval: 1, count: 0, until: .None }
+}
+
+pub fn Repeat.interval(mut r: Repeat, n: u64) -> Repeat {
+    r.interval = n
+    r
+}
+
+pub fn Repeat.count(mut r: Repeat, n: u64) -> Repeat {
+    r.count = n
+    r
+}
+
+pub fn Repeat.until(mut r: Repeat, d: DateTime) -> Repeat {
+    r.until = .Some(d)
+    r
+}
+
+/// The RRULE value, as in FREQ=DAILY;INTERVAL=2;COUNT=5.
+pub fn Repeat.value(r: Repeat) -> str {
+    let out = "FREQ=${r.freq.code()}"
+    if r.interval > 1 {
+        out.push(";INTERVAL=${std.text.show(r.interval)}")
+    }
+    if r.count > 0 {
+        out.push(";COUNT=${std.text.show(r.count)}")
+    }
+    if r.until is .Some(d) {
+        out.push(";UNTIL=${d.value()}")
+    }
+    out
+}
+
+/// Who is invited.
+pub struct Attendee {
+    pub email: str,
+    pub name: str = "",
+}
+
+pub fn Attendee.of(email: str) -> Attendee {
+    Attendee { email: email.clone() }
+}
+
+pub fn Attendee.named(email: str, name: str) -> Attendee {
+    Attendee { email: email.clone(), name: name.clone() }
+}
+
+/// One event.
+pub struct Event {
+    priv uid: str,
+    priv start: DateTime,
+    priv all_day: bool,
+    priv end: Option<DateTime>,
+    priv summary: str,
+    priv description: str,
+    priv location: str,
+    priv organizer: str,
+    priv attendees: Vec<Attendee>,
+    priv repeat: Option<Repeat>,
+    priv url: str,
+}
+
+pub fn Event.new(uid: str, start: DateTime) -> Event {
+    Event {
+        uid: uid.clone(),
+        start,
+        all_day: false,
+        end: .None,
+        summary: "",
+        description: "",
+        location: "",
+        organizer: "",
+        attendees: Vec.new<Attendee>(),
+        repeat: .None,
+        url: "",
+    }
+}
+
+/// An event that covers whole days, written as a DATE rather than a time.
+pub fn Event.all_day(uid: str, day: Date) -> Event {
+    let e = Event.new(uid, DateTime.midnight(day.year, day.month, day.day))
+    e.all_day = true
+    e
+}
+
+pub fn Event.end(mut e: Event, d: DateTime) {
+    e.end = .Some(d)
+}
+
+pub fn Event.summary(mut e: Event, s: str) {
+    e.summary = s.clone()
+}
+
+pub fn Event.description(mut e: Event, s: str) {
+    e.description = s.clone()
+}
+
+pub fn Event.location(mut e: Event, s: str) {
+    e.location = s.clone()
+}
+
+pub fn Event.organizer(mut e: Event, email: str) {
+    e.organizer = email.clone()
+}
+
+pub fn Event.url(mut e: Event, s: str) {
+    e.url = s.clone()
+}
+
+pub fn Event.attendee(mut e: Event, a: Attendee) {
+    e.attendees.push(a.clone())
+}
+
+pub fn Event.repeat(mut e: Event, move r: Repeat) {
+    e.repeat = .Some(r)
+}
+
+/// Escape a TEXT value. The spec asks for backslash, semicolon and comma to be
+/// escaped, and a newline becomes the two characters backslash n.
+pub fn esc(s: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    let start: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 13 {
+            i += 1
+            start = i
+            continue()
+        }
+        let repl = if b == 92 {
+            "\\\\"
+        } else if b == 59 {
+            "\\;"
+        } else if b == 44 {
+            "\\,"
+        } else if b == 10 {
+            "\\n"
+        } else {
+            ""
+        }
+        if !repl.is_empty() {
+            out.push(s[start..i])
+            out.push(repl)
+            i += 1
+            start = i
+            continue()
+        }
+        i += 1
+    }
+    out.push(s[start..s.len()])
+    out
+}
+
+/// Fold one line to 75 octets, continuing with a space, and never split a
+/// character in half. A calendar app will refuse a file that breaks this rule.
+pub fn fold(line: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    let limit: u64 = 75
+    while line.len() - i > limit {
+        let cut = line.floor_char_boundary(i + limit)
+        if cut <= i {
+            break
+        }
+        out.push(line[i..cut])
+        out.push("\r\n ")
+        i = cut
+        limit = 74
+    }
+    out.push(line[i..line.len()])
+    out
+}
+
+/// A calendar, holding events.
+pub struct Calendar {
+    priv prodid: str,
+    priv stamp: DateTime,
+    priv name: str,
+    priv events: Vec<Event>,
+}
+
+/// `prodid` identifies the program that wrote the file, and `stamp` is the
+/// moment it was written. Both are required by the spec, so neither is guessed.
+pub fn Calendar.new(prodid: str, stamp: DateTime) -> Calendar {
+    Calendar { prodid: prodid.clone(), stamp, name: "", events: Vec.new<Event>() }
+}
+
+pub fn Calendar.name(mut c: Calendar, s: str) {
+    c.name = s.clone()
+}
+
+pub fn Calendar.add(mut c: Calendar, e: Event) {
+    c.events.push(e.clone())
+}
+
+pub fn Calendar.len(c: Calendar) -> u64 {
+    c.events.len()
+}
+
+fn line(mut out: str, key: str, value: str) {
+    out.push(fold("${key}:${value}"))
+    out.push("\r\n")
+}
+
+fn date_part(d: DateTime) -> str {
+    "${pad4(d.year)}${pad2(d.month)}${pad2(d.day)}"
+}
+
+fn event_text(e: Event, stamp: DateTime) -> str {
+    let out = "BEGIN:VEVENT\r\n"
+    line(mut out, "UID", esc(e.uid))
+    line(mut out, "DTSTAMP", stamp.value())
+    if e.all_day {
+        line(mut out, "DTSTART;VALUE=DATE", date_part(e.start))
+    } else {
+        line(mut out, "DTSTART", e.start.value())
+    }
+    if e.end is .Some(d) {
+        if e.all_day {
+            line(mut out, "DTEND;VALUE=DATE", date_part(d))
+        } else {
+            line(mut out, "DTEND", d.value())
+        }
+    }
+    if !e.summary.is_empty() {
+        line(mut out, "SUMMARY", esc(e.summary))
+    }
+    if !e.description.is_empty() {
+        line(mut out, "DESCRIPTION", esc(e.description))
+    }
+    if !e.location.is_empty() {
+        line(mut out, "LOCATION", esc(e.location))
+    }
+    if !e.organizer.is_empty() {
+        line(mut out, "ORGANIZER", "mailto:${e.organizer}")
+    }
+    if !e.url.is_empty() {
+        line(mut out, "URL", e.url)
+    }
+    if e.repeat is .Some(r) {
+        line(mut out, "RRULE", r.value())
+    }
+    for a in e.attendees {
+        if a.name.is_empty() {
+            line(mut out, "ATTENDEE", "mailto:${a.email}")
+        } else {
+            line(mut out, "ATTENDEE", "CN=${esc(a.name)}:mailto:${a.email}")
+        }
+    }
+    out.push("END:VEVENT\r\n")
+    out
+}
+
+/// The whole .ics file, ready to write or serve.
+pub fn Calendar.to_text(c: Calendar) -> str {
+    let out = "BEGIN:VCALENDAR\r\n"
+    line(mut out, "VERSION", "2.0")
+    line(mut out, "PRODID", esc(c.prodid))
+    line(mut out, "CALSCALE", "GREGORIAN")
+    if !c.name.is_empty() {
+        line(mut out, "X-WR-CALNAME", esc(c.name))
+    }
+    for e in c.events {
+        out.push(event_text(e, c.stamp))
+    }
+    out.push("END:VCALENDAR\r\n")
+    out
+}
+
+/// Write the .ics to a path.
+pub fn Calendar.save(c: Calendar, path: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(Calendar.to_text(c)))?
+}
+
+/// Build a repeated string, for the tests.
+fn repeat(unit: str, times: u64) -> str {
+    let out = ""
+    for i in 0..times {
+        out = "${out}${unit}"
+    }
+    out
+}

@@ -1,0 +1,132 @@
+namespace ical
+
+test "dates format the way the spec wants" {
+    assert Date.new(2026, 1, 15).value() == "20260115"
+    assert Date.new(2026, 12, 9).value() == "20261209"
+    assert DateTime.new(2026, 1, 15, 9, 5, 0).value() == "20260115T090500Z"
+    assert DateTime.new(2026, 1, 15, 23, 59, 59).value() == "20260115T235959Z"
+    assert DateTime.midnight(2026, 3, 1).value() == "20260301T000000Z"
+}
+
+test "small years still get four digits" {
+    assert Date.new(7, 1, 1).value() == "00070101"
+    assert Date.new(97, 1, 1).value() == "00970101"
+    assert Date.new(997, 1, 1).value() == "09970101"
+}
+
+test "text escaping follows the spec" {
+    assert esc("plain") == "plain"
+    assert esc("a,b") == "a\\,b"
+    assert esc("a;b") == "a\\;b"
+    assert esc("a\\b") == "a\\\\b"
+    assert esc("line one\nline two") == "line one\\nline two"
+    assert esc("") == ""
+    assert esc("\u{645}\u{631}\u{62d}\u{628}\u{627}") == "\u{645}\u{631}\u{62d}\u{628}\u{627}"
+}
+
+test "a short line is left alone" {
+    assert fold("SUMMARY:hello") == "SUMMARY:hello"
+}
+
+test "a long line folds at 75 octets with a leading space" {
+    let long = "DESCRIPTION:${repeat("a", 100)}"
+    let folded = fold(long)
+    assert folded.contains("\r\n ")
+    let first = folded.split("\r\n")[0]
+    assert first.len() == 75
+}
+
+test "folding never splits a character" {
+    let text = "SUMMARY:${repeat("\u{645}", 40)}"
+    let folded = fold(text)
+    assert folded.contains("\r\n ")
+    for part in folded.split("\r\n") {
+        assert !part.is_empty()
+    }
+}
+
+test "a calendar has the parts a reader requires" {
+    let c = Calendar.new("-//blood//ical//EN", DateTime.new(2026, 1, 1, 0, 0, 0))
+    let text = Calendar.to_text(c)
+    assert text.starts_with("BEGIN:VCALENDAR\r\n")
+    assert text.ends_with("END:VCALENDAR\r\n")
+    assert text.contains("VERSION:2.0\r\n")
+    assert text.contains("PRODID:-//blood//ical//EN\r\n")
+    assert text.contains("CALSCALE:GREGORIAN\r\n")
+}
+
+test "an event carries its fields" {
+    let c = Calendar.new("-//blood//ical//EN", DateTime.new(2026, 1, 1, 0, 0, 0))
+    let e = Event.new("evt-1@example.com", DateTime.new(2026, 2, 3, 14, 30, 0))
+    e.summary("Team call")
+    e.description("Quarterly review, with numbers")
+    e.location("Room 4")
+    e.organizer("saif@example.com")
+    e.end(DateTime.new(2026, 2, 3, 15, 0, 0))
+    c.add(e)
+    let text = Calendar.to_text(c)
+    assert text.contains("BEGIN:VEVENT\r\n")
+    assert text.contains("END:VEVENT\r\n")
+    assert text.contains("UID:evt-1@example.com\r\n")
+    assert text.contains("DTSTAMP:20260101T000000Z\r\n")
+    assert text.contains("DTSTART:20260203T143000Z\r\n")
+    assert text.contains("DTEND:20260203T150000Z\r\n")
+    assert text.contains("SUMMARY:Team call\r\n")
+    assert text.contains("DESCRIPTION:Quarterly review\\, with numbers\r\n")
+    assert text.contains("LOCATION:Room 4\r\n")
+    assert text.contains("ORGANIZER:mailto:saif@example.com\r\n")
+}
+
+test "an all day event uses a date and not a time" {
+    let c = Calendar.new("-//blood//ical//EN", DateTime.new(2026, 1, 1, 0, 0, 0))
+    let e = Event.all_day("holiday@example.com", Date.new(2026, 5, 1))
+    e.summary("Labour day")
+    c.add(e)
+    let text = Calendar.to_text(c)
+    assert text.contains("DTSTART;VALUE=DATE:20260501\r\n")
+    assert !text.contains("DTSTART:20260501T")
+}
+
+test "repeat rules read the way the spec writes them" {
+    let plain = Repeat.every(Freq.Daily)
+    assert plain.value() == "FREQ=DAILY"
+    let weekly = Repeat.every(Freq.Weekly)
+    weekly.interval(2)
+    assert weekly.value() == "FREQ=WEEKLY;INTERVAL=2"
+    let monthly = Repeat.every(Freq.Monthly)
+    monthly.count(5)
+    assert monthly.value() == "FREQ=MONTHLY;COUNT=5"
+    let yearly = Repeat.every(Freq.Yearly)
+    yearly.until(DateTime.new(2030, 1, 1, 0, 0, 0))
+    assert yearly.value() == "FREQ=YEARLY;UNTIL=20300101T000000Z"
+    let one = Repeat.every(Freq.Daily)
+    one.interval(1)
+    assert one.value() == "FREQ=DAILY"
+}
+
+test "attendees appear with and without a name" {
+    let c = Calendar.new("-//blood//ical//EN", DateTime.new(2026, 1, 1, 0, 0, 0))
+    let e = Event.new("x@example.com", DateTime.new(2026, 2, 3, 14, 0, 0))
+    e.attendee(Attendee.of("a@example.com"))
+    e.attendee(Attendee.named("b@example.com", "Bilal"))
+    c.add(e)
+    let text = Calendar.to_text(c)
+    assert text.contains("ATTENDEE:mailto:a@example.com\r\n")
+    assert text.contains("ATTENDEE:CN=Bilal:mailto:b@example.com\r\n")
+}
+
+test "two events in one calendar" {
+    let c = Calendar.new("-//blood//ical//EN", DateTime.new(2026, 1, 1, 0, 0, 0))
+    c.add(Event.new("one@example.com", DateTime.new(2026, 2, 3, 14, 0, 0)))
+    c.add(Event.new("two@example.com", DateTime.new(2026, 2, 4, 14, 0, 0)))
+    assert c.len() == 2
+    let text = Calendar.to_text(c)
+    assert text.contains("UID:one@example.com")
+    assert text.contains("UID:two@example.com")
+}
+
+test "a calendar name is written when set" {
+    let c = Calendar.new("-//blood//ical//EN", DateTime.new(2026, 1, 1, 0, 0, 0))
+    c.name("Team holidays")
+    assert Calendar.to_text(c).contains("X-WR-CALNAME:Team holidays\r\n")
+}

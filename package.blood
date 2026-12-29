@@ -1,0 +1,4 @@
+Package {
+    name: "ical"
+    version: "0.1.0"
+}
