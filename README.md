@@ -1,5 +1,7 @@
 # ical
 
+[![BloodPkg](https://bloodpkg.org/badge/sv1ffff/ical.svg)](https://bloodpkg.org/pkg/sv1ffff/ical/)
+
 Write iCalendar files from Blood: events, all-day events, repeat rules,
 attendees and whole subscribable calendars.
 
